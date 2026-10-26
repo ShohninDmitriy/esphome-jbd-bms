@@ -50,6 +50,71 @@ TEST(JbdBmsBasicInfoTest, Capacity) {
   EXPECT_FLOAT_EQ(cycles.state, 0.0f);
 }
 
+// ── Capacity / current unit flag (byte 20, bit 7) ────────────────────────────
+
+TEST(JbdBmsBasicInfoTest, CapacityUnitFlagClearUsesDefaultScaleOnLargePack) {
+  // Real 280 Ah capture: bit 7 of byte 20 is clear, so 10 mA / 10 mAh units apply.
+  TestableJbdBms bms;
+  sensor::Sensor current, cap_rem, nominal;
+  bms.set_current_sensor(&current);
+  bms.set_capacity_remaining_sensor(&cap_rem);
+  bms.set_nominal_capacity_sensor(&nominal);
+
+  bms.on_jbd_bms_data(0x03, BASICINFO_FRAME_CELL_OVERVOLTAGE);
+
+  EXPECT_NEAR(current.state, 0.0f, 0.001f);
+  EXPECT_NEAR(cap_rem.state, 280.00f, 0.01f);
+  EXPECT_NEAR(nominal.state, 280.00f, 0.01f);
+}
+
+TEST(JbdBmsBasicInfoTest, CapacityUnitFlagSetScalesCurrentAndCapacity) {
+  TestableJbdBms bms;
+  sensor::Sensor current, power, charging_power, discharging_power, cap_rem, nominal;
+  bms.set_current_sensor(&current);
+  bms.set_power_sensor(&power);
+  bms.set_charging_power_sensor(&charging_power);
+  bms.set_discharging_power_sensor(&discharging_power);
+  bms.set_capacity_remaining_sensor(&cap_rem);
+  bms.set_nominal_capacity_sensor(&nominal);
+
+  bms.on_jbd_bms_data(0x03, BASICINFO_FRAME_CAPACITY_UNIT_FLAG_SYNTHETIC);
+
+  EXPECT_NEAR(current.state, -123.4f, 0.001f);
+  EXPECT_NEAR(power.state, -1925.04f, 0.01f);
+  EXPECT_NEAR(charging_power.state, 0.0f, 0.01f);
+  EXPECT_NEAR(discharging_power.state, 1925.04f, 0.01f);
+  EXPECT_NEAR(cap_rem.state, 300.0f, 0.01f);
+  EXPECT_NEAR(nominal.state, 400.0f, 0.01f);
+}
+
+TEST(JbdBmsBasicInfoTest, CapacityUnitFlagSetKeepsMosfetStatus) {
+  TestableJbdBms bms;
+  binary_sensor::BinarySensor charging_bs, discharging_bs;
+  bms.set_charging_binary_sensor(&charging_bs);
+  bms.set_discharging_binary_sensor(&discharging_bs);
+
+  bms.on_jbd_bms_data(0x03, BASICINFO_FRAME_CAPACITY_UNIT_FLAG_SYNTHETIC);
+
+  EXPECT_TRUE(charging_bs.state);
+  EXPECT_TRUE(discharging_bs.state);
+}
+
+TEST(JbdBmsBasicInfoTest, CapacityUnitFlagSetOperationStatusText) {
+  TestableJbdBms bms;
+  sensor::Sensor op_bitmask;
+  text_sensor::TextSensor op_status;
+  bms.set_operation_status_bitmask_sensor(&op_bitmask);
+  bms.set_operation_status_text_sensor(&op_status);
+
+  bms.on_jbd_bms_data(0x03, BASICINFO_FRAME_CAPACITY_UNIT_FLAG_SYNTHETIC);
+
+  EXPECT_FLOAT_EQ(op_bitmask.state, 131.0f);
+  EXPECT_NE(op_status.state.find("Charging"), std::string::npos);
+  EXPECT_NE(op_status.state.find("Discharging"), std::string::npos);
+  EXPECT_NE(op_status.state.find("100mA/100mAh units"), std::string::npos);
+  EXPECT_EQ(op_status.state.find("Unknown"), std::string::npos);
+}
+
 // ── State of charge ───────────────────────────────────────────────────────────
 
 TEST(JbdBmsBasicInfoTest, StateOfCharge) {
@@ -215,6 +280,69 @@ TEST(JbdBmsHwVerTest, DeviceModel) {
   EXPECT_EQ(model.state, "JBD-SP04S034-L4S-200A-B-U");
 }
 
+TEST(JbdBmsHwVerTest, QueryDeviceModelWhenConfiguredAndEmpty) {
+  TestableJbdBms bms;
+  bms.set_auto_retrieve_hardware_version(true);
+  text_sensor::TextSensor model;
+  bms.set_device_model_text_sensor(&model);
+
+  bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+
+  EXPECT_EQ(bms.last_command_address, 0x05);
+  EXPECT_EQ(bms.last_command_type, 0xA5);
+}
+
+TEST(JbdBmsHwVerTest, SkipQueryDeviceModelWhenAutoRetrieveDisabled) {
+  TestableJbdBms bms;
+  text_sensor::TextSensor model;
+  bms.set_device_model_text_sensor(&model);
+
+  bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+
+  EXPECT_EQ(bms.last_command_address, 0);
+}
+
+TEST(JbdBmsHwVerTest, SkipQueryDeviceModelWhenSensorNotConfigured) {
+  TestableJbdBms bms;
+  bms.set_auto_retrieve_hardware_version(true);
+  // device_model_text_sensor_ is nullptr by default
+
+  bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+
+  EXPECT_EQ(bms.last_command_address, 0);
+}
+
+TEST(JbdBmsHwVerTest, SkipQueryDeviceModelWhenPopulated) {
+  TestableJbdBms bms;
+  bms.set_auto_retrieve_hardware_version(true);
+  text_sensor::TextSensor model;
+  bms.set_device_model_text_sensor(&model);
+  bms.on_jbd_bms_data(0x05, HWVER_FRAME);
+  bms.last_command_address = 0;
+
+  bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+
+  EXPECT_EQ(bms.last_command_address, 0);
+}
+
+TEST(JbdBmsHwVerTest, MaxQueryDeviceModelAttempts) {
+  TestableJbdBms bms;
+  bms.set_auto_retrieve_hardware_version(true);
+  text_sensor::TextSensor model;
+  bms.set_device_model_text_sensor(&model);
+
+  for (int i = 0; i < 5; i++) {
+    bms.last_command_address = 0;
+    bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+    EXPECT_EQ(bms.last_command_address, 0x05);
+    EXPECT_EQ(bms.last_command_type, 0xA5);
+  }
+
+  bms.last_command_address = 0;
+  bms.on_jbd_bms_data(0x04, CELLINFO_FRAME);
+  EXPECT_EQ(bms.last_command_address, 0);
+}
+
 // ── Error counts ──────────────────────────────────────────────────────────────
 
 TEST(JbdBmsErrorCountsTest, ErrorCounts) {
@@ -245,6 +373,49 @@ TEST(JbdBmsErrorCountsTest, ErrorCounts) {
   EXPECT_FLOAT_EQ(dut.state, 0.0f);
   EXPECT_FLOAT_EQ(bov.state, 0.0f);
   EXPECT_FLOAT_EQ(buv.state, 0.0f);
+}
+
+TEST(JbdBmsErrorCountsTest, ErrorCounts22Bytes) {
+  TestableJbdBms bms;
+  sensor::Sensor sc, co, doc, cov, cuv, cot, cut, dot, dut, bov, buv;
+  bms.set_short_circuit_error_count_sensor(&sc);
+  bms.set_charge_overcurrent_error_count_sensor(&co);
+  bms.set_discharge_overcurrent_error_count_sensor(&doc);
+  bms.set_cell_overvoltage_error_count_sensor(&cov);
+  bms.set_cell_undervoltage_error_count_sensor(&cuv);
+  bms.set_charge_overtemperature_error_count_sensor(&cot);
+  bms.set_charge_undertemperature_error_count_sensor(&cut);
+  bms.set_discharge_overtemperature_error_count_sensor(&dot);
+  bms.set_discharge_undertemperature_error_count_sensor(&dut);
+  bms.set_battery_overvoltage_error_count_sensor(&bov);
+  bms.set_battery_undervoltage_error_count_sensor(&buv);
+
+  bms.on_jbd_bms_data(0xAA, ERRCOUNT_FRAME_22_BYTES_SYNTHETIC);
+
+  EXPECT_FLOAT_EQ(sc.state, 1.0f);
+  EXPECT_FLOAT_EQ(co.state, 2.0f);
+  EXPECT_FLOAT_EQ(doc.state, 3.0f);
+  EXPECT_FLOAT_EQ(cov.state, 4.0f);
+  EXPECT_FLOAT_EQ(cuv.state, 5.0f);
+  EXPECT_FLOAT_EQ(cot.state, 6.0f);
+  EXPECT_FLOAT_EQ(cut.state, 7.0f);
+  EXPECT_FLOAT_EQ(dot.state, 8.0f);
+  EXPECT_FLOAT_EQ(dut.state, 9.0f);
+  EXPECT_FLOAT_EQ(bov.state, 10.0f);
+  EXPECT_FLOAT_EQ(buv.state, 11.0f);
+}
+
+TEST(JbdBmsErrorCountsTest, ErrorCountsTooShortIsSkipped) {
+  TestableJbdBms bms;
+  sensor::Sensor sc, buv;
+  bms.set_short_circuit_error_count_sensor(&sc);
+  bms.set_battery_undervoltage_error_count_sensor(&buv);
+
+  std::vector<uint8_t> frame(ERRCOUNT_FRAME_22_BYTES_SYNTHETIC.begin(), ERRCOUNT_FRAME_22_BYTES_SYNTHETIC.end() - 1);
+  bms.on_jbd_bms_data(0xAA, frame);
+
+  EXPECT_FALSE(sc.has_state());
+  EXPECT_FALSE(buv.has_state());
 }
 
 // ── Protection binary sensors ─────────────────────────────────────────────────
@@ -400,10 +571,13 @@ TEST(JbdBmsBasicInfoTest, BalancingCellsEmpty) {
 TEST(JbdBmsBasicInfoTest, BalancingCellsActive) {
   TestableJbdBms bms;
   text_sensor::TextSensor balancing_cells;
+  sensor::Sensor bal_bitmask;
   bms.set_balancing_cells_text_sensor(&balancing_cells);
+  bms.set_balancer_status_bitmask_sensor(&bal_bitmask);
 
   bms.on_jbd_bms_data(0x03, BASICINFO_FRAME_BALANCING_CELLS_1_3);
 
+  EXPECT_FLOAT_EQ(bal_bitmask.state, 5.0f);
   EXPECT_EQ(balancing_cells.state, "1, 3");
 }
 

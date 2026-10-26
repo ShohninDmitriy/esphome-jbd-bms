@@ -6,6 +6,7 @@ from esphome.const import CONF_ADDRESS, CONF_FLOW_CONTROL_PIN, CONF_ID
 
 DEPENDENCIES = ["uart"]
 CODEOWNERS = ["@syssi"]
+DOMAIN = "jbd_bms_up"
 MULTI_CONF = True
 
 jbd_bms_up_ns = cg.esphome_ns.namespace("jbd_bms_up")
@@ -16,7 +17,7 @@ CONF_JBD_BMS_UP_ID = "jbd_bms_up_id"
 CONF_RX_TIMEOUT = "rx_timeout"
 
 CONFIG_SCHEMA = cv.All(
-    cv.require_esphome_version(2025, 11, 0),
+    cv.require_esphome_version(2026, 1, 0),
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(JbdBmsUp),

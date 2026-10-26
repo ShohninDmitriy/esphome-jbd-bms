@@ -1,17 +1,25 @@
 #include "jbd_bms_ble.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
-#include "esphome/core/version.h"
 
-#if ESPHOME_VERSION_CODE >= VERSION_CODE(2025, 12, 0)
-#define ADDR_STR(x) x
-#else
-#define ADDR_STR(x) (x).c_str()
+// Fallback for ESPHome < 2026.10.0
+#ifndef ESPHOME_LOG_TAG
+#define ESPHOME_LOG_TAG(name, tag) static const char *const name = tag
 #endif
 
 namespace esphome::jbd_bms_ble {
 
-static const char *const TAG = "jbd_bms_ble";
+ESPHOME_LOG_TAG(TAG, "jbd_bms_ble");
+
+static constexpr size_t MAX_HEX_DUMP_BYTES = 100;
+
+static void log_hex_chunked(const char *tag, const uint8_t *data, size_t size) {
+  char buf[format_hex_pretty_size(100)];
+  for (size_t i = 0; i < size; i += 100) {
+    size_t len = std::min<size_t>(100, size - i);
+    ESP_LOGVV(tag, "  %s", format_hex_pretty_to(buf, sizeof(buf), data + i, len, '.'));
+  }
+}
 
 static const uint8_t MAX_NO_RESPONSE_COUNT = 10;
 
@@ -69,14 +77,14 @@ static constexpr const char *const ERRORS[ERRORS_SIZE] = {
 
 static const uint8_t OPERATION_STATUS_SIZE = 8;
 static constexpr const char *const OPERATION_STATUS[OPERATION_STATUS_SIZE] = {
-    "Charging",        // 0x01
-    "Discharging",     // 0x02
-    "Unknown (0x04)",  // 0x04
-    "Unknown (0x08)",  // 0x08
-    "Unknown (0x10)",  // 0x10
-    "Unknown (0x20)",  // 0x20
-    "Unknown (0x40)",  // 0x40
-    "Unknown (0x80)",  // 0x80
+    "Charging",            // 0x01
+    "Discharging",         // 0x02
+    "Unknown (0x04)",      // 0x04
+    "Unknown (0x08)",      // 0x08
+    "Unknown (0x10)",      // 0x10
+    "Unknown (0x20)",      // 0x20
+    "Unknown (0x40)",      // 0x40
+    "100mA/100mAh units",  // 0x80 (capacity/current unit flag)
 };
 
 static const uint8_t ROOT_PASSWORD[] = {0x4a, 0x42, 0x44, 0x62, 0x74, 0x70, 0x77, 0x64,
@@ -106,14 +114,14 @@ void JbdBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
       this->frame_buffer_.clear();
       this->authentication_state_ = AuthState::NOT_AUTHENTICATED;
       this->random_byte_ = 0;
+      this->hardware_version_query_attempts_ = 0;
 
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       auto *char_notify = this->parent_->get_characteristic(this->service_uuid_, this->notify_char_uuid_);
       if (char_notify == nullptr) {
-        ESP_LOGE(TAG, "[%s] No notify service found at device, not an JBD BMS..?",
-                 ADDR_STR(this->parent_->address_str()));
+        ESP_LOGE(TAG, "[%s] No notify service found at device, not an JBD BMS..?", this->parent_->address_str());
         break;
       }
       this->char_notify_handle_ = char_notify->handle;
@@ -126,8 +134,7 @@ void JbdBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
 
       auto *char_command = this->parent_->get_characteristic(this->service_uuid_, this->control_char_uuid_);
       if (char_command == nullptr) {
-        ESP_LOGE(TAG, "[%s] No control service found at device, not an JBD BMS..?",
-                 ADDR_STR(this->parent_->address_str()));
+        ESP_LOGE(TAG, "[%s] No control service found at device, not an JBD BMS..?", this->parent_->address_str());
         break;
       }
       this->char_command_handle_ = char_command->handle;
@@ -148,8 +155,9 @@ void JbdBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
       if (param->notify.handle != this->char_notify_handle_)
         break;
 
+      char hex_buf[format_hex_pretty_size(MAX_HEX_DUMP_BYTES)];
       ESP_LOGV(TAG, "Notification received (handle 0x%02X): %s", param->notify.handle,
-               format_hex_pretty(param->notify.value, param->notify.value_len).c_str());  // NOLINT
+               format_hex_pretty_to(hex_buf, param->notify.value, param->notify.value_len, '.'));
 
       this->assemble(param->notify.value, param->notify.value_len);
 
@@ -250,17 +258,19 @@ void JbdBmsBle::send_root_password_() {
 }
 
 void JbdBmsBle::send_auth_frame_(uint8_t *frame, size_t length) {
+  char hex_buf[format_hex_pretty_size(MAX_HEX_DUMP_BYTES)];
   ESP_LOGV(TAG, "Send auth frame (handle 0x%02X): %s", this->char_command_handle_,
-           format_hex_pretty(frame, length).c_str());  // NOLINT
+           format_hex_pretty_to(hex_buf, frame, length, '.'));
 
   auto status =
       esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->char_command_handle_,
                                length, frame, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
 
   if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", ADDR_STR(this->parent_->address_str()), status);
+    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
   }
 }
+
 #endif  // USE_ESP32
 
 void JbdBmsBle::assemble(const uint8_t *data, uint16_t length) {
@@ -300,22 +310,31 @@ void JbdBmsBle::assemble(const uint8_t *data, uint16_t length) {
 
   this->frame_buffer_.insert(this->frame_buffer_.end(), data, data + length);
 
-  if (this->frame_buffer_.size() >= 7 && this->frame_buffer_[0] == JBD_PKT_START &&
-      this->frame_buffer_.back() == JBD_PKT_END) {
+  if (this->frame_buffer_.size() >= 7 && this->frame_buffer_[0] == JBD_PKT_START) {
     const uint8_t *raw = &this->frame_buffer_[0];
     uint8_t function = raw[1];
+    uint8_t status = raw[2];
     uint16_t data_len = raw[3];
     uint16_t frame_len = 4 + data_len + 3;
 
-    if (frame_len == this->frame_buffer_.size()) {
+    // The payload may contain JBD_PKT_END, so wait for the frame length announced by the header
+    if (this->frame_buffer_.size() < frame_len) {
+      return;
+    }
+
+    if (this->frame_buffer_.back() != JBD_PKT_END) {
+      ESP_LOGW(TAG, "Invalid end of frame: 0x%02X", this->frame_buffer_.back());
+    } else if (frame_len == this->frame_buffer_.size()) {
       uint16_t computed_crc = chksum_(raw + 2, data_len + 2);
       uint16_t remote_crc = uint16_t(raw[frame_len - 3]) << 8 | (uint16_t(raw[frame_len - 2]) << 0);
 
-      if (computed_crc == remote_crc) {
+      if (computed_crc != remote_crc) {
+        ESP_LOGW(TAG, "CRC check failed! 0x%04X != 0x%04X", computed_crc, remote_crc);
+      } else if (status != 0x00) {
+        ESP_LOGW(TAG, "BMS returned error status 0x%02X for function 0x%02X", status, function);
+      } else {
         std::vector<uint8_t> frame_data(this->frame_buffer_.begin() + 4, this->frame_buffer_.end() - 3);
         this->on_jbd_bms_data(function, frame_data);
-      } else {
-        ESP_LOGW(TAG, "CRC check failed! 0x%04X != 0x%04X", computed_crc, remote_crc);
       }
     } else {
       ESP_LOGW(TAG, "Invalid frame length: expected %d, got %zu", frame_len, this->frame_buffer_.size());
@@ -397,7 +416,7 @@ void JbdBmsBle::handle_auth_response_(uint8_t command, const uint8_t *data, uint
 void JbdBmsBle::update() {
   this->track_online_status_();
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
-    ESP_LOGW(TAG, "[%s] Not connected", ADDR_STR(this->parent_->address_str()));
+    ESP_LOGW(TAG, "[%s] Not connected", this->parent_->address_str());
     return;
   }
 
@@ -406,7 +425,7 @@ void JbdBmsBle::update() {
       this->start_authentication_();
     } else {
       this->check_auth_timeout_();
-      ESP_LOGV(TAG, "[%s] Not authenticated yet", ADDR_STR(this->parent_->address_str()));
+      ESP_LOGV(TAG, "[%s] Not authenticated yet", this->parent_->address_str());
     }
     return;
   }
@@ -422,8 +441,8 @@ void JbdBmsBle::check_auth_timeout_() {
 
   const uint32_t now = millis();
   if (now - this->auth_timeout_start_ > this->auth_timeout_ms_) {
-    ESP_LOGW(TAG, "[%s] Authentication timeout after %d ms, resetting to retry", ADDR_STR(this->parent_->address_str()),
-             this->auth_timeout_ms_);
+    ESP_LOGW(TAG, "[%s] Authentication timeout after %lu ms, resetting to retry", this->parent_->address_str(),
+             static_cast<unsigned long>(this->auth_timeout_ms_));
     this->authentication_state_ = AuthState::NOT_AUTHENTICATED;
   }
 }
@@ -454,8 +473,9 @@ void JbdBmsBle::on_jbd_bms_data(const uint8_t &function, const std::vector<uint8
     case JBD_CMD_FORCE_SOC_RESET:
       break;
     default:
+      char hex_buf[format_hex_pretty_size(MAX_HEX_DUMP_BYTES)];
       ESP_LOGW(TAG, "Unhandled response (function 0x%02X) received: %s", function,
-               format_hex_pretty(&data.front(), data.size()).c_str());  // NOLINT
+               format_hex_pretty_to(hex_buf, data, '.'));
   }
 }
 
@@ -465,7 +485,7 @@ void JbdBmsBle::on_cell_info_data_(const std::vector<uint8_t> &data) {
   };
 
   ESP_LOGI(TAG, "Cell info frame (%zu bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), data.size()).c_str());  // NOLINT
+  log_hex_chunked(TAG, data.data(), data.size());
 
   uint8_t data_len = data.size();
   if (data_len < 2 || data_len > 64 || (data_len % 2) != 0) {
@@ -505,18 +525,26 @@ void JbdBmsBle::on_cell_info_data_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->min_voltage_cell_sensor_, (float) min_voltage_cell);
   this->publish_state_(this->delta_cell_voltage_sensor_, max_cell_voltage - min_cell_voltage);
   this->publish_state_(this->average_cell_voltage_sensor_, average_cell_voltage);
+
+  if (this->auto_retrieve_hardware_version_ && this->device_model_text_sensor_ != nullptr &&
+      this->device_model_.empty() && this->hardware_version_query_attempts_ < 5) {
+    this->hardware_version_query_attempts_++;
+    this->send_command(JBD_CMD_READ, JBD_CMD_HWVER);
+  }
 }
 
 void JbdBmsBle::on_basic_info_data_(const std::vector<uint8_t> &data) {
+  if (data.size() < 23) {
+    ESP_LOGW(TAG, "Skipping basic info frame because of invalid length: %zu", data.size());
+    return;
+  }
+
   auto jbd_get_16bit = [&](size_t i) -> uint16_t {
     return (uint16_t(data[i + 0]) << 8) | (uint16_t(data[i + 1]) << 0);
   };
-  auto jbd_get_32bit = [&](size_t i) -> uint32_t {
-    return (uint32_t(jbd_get_16bit(i + 0)) << 16) | (uint32_t(jbd_get_16bit(i + 2)) << 0);
-  };
 
   ESP_LOGI(TAG, "Basic info frame (%zu bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), data.size()).c_str());  // NOLINT
+  log_hex_chunked(TAG, data.data(), data.size());
 
   ESP_LOGD(TAG, "  Device model: %s", this->device_model_.c_str());
 
@@ -526,7 +554,8 @@ void JbdBmsBle::on_basic_info_data_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->total_voltage_sensor_, total_voltage);
 
   //  2    2   0x00 0x00              Current
-  float current = (float) ((int16_t) jbd_get_16bit(2)) * 0.01f;
+  float capacity_unit_scale = (data[20] & 0x80) ? 0.1f : 0.01f;
+  float current = (float) ((int16_t) jbd_get_16bit(2)) * capacity_unit_scale;
   float power = total_voltage * current;
   this->publish_state_(this->current_sensor_, current);
   this->publish_state_(this->power_sensor_, power);
@@ -534,10 +563,10 @@ void JbdBmsBle::on_basic_info_data_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->discharging_power_sensor_, std::abs(std::min(0.0f, power)));  // -500W vs 0W -> 500W
 
   //  4    2   0x01 0xF3              Residual Capacity                            499
-  this->publish_state_(this->capacity_remaining_sensor_, (float) jbd_get_16bit(4) * 0.01f);
+  this->publish_state_(this->capacity_remaining_sensor_, (float) jbd_get_16bit(4) * capacity_unit_scale);
 
   //  6    2   0x01 0xF4              Nominal Capacity                             500
-  this->publish_state_(this->nominal_capacity_sensor_, (float) jbd_get_16bit(6) * 0.01f);
+  this->publish_state_(this->nominal_capacity_sensor_, (float) jbd_get_16bit(6) * capacity_unit_scale);
 
   //  8    2   0x00 0x00              Cycle Life
   this->publish_state_(this->charging_cycles_sensor_, (float) jbd_get_16bit(8));
@@ -547,14 +576,18 @@ void JbdBmsBle::on_basic_info_data_(const std::vector<uint8_t> &data) {
   ESP_LOGD(TAG, "  Date of manufacture: %d.%d.%d", 2000 + (production_date >> 9), (production_date >> 5) & 0x0f,
            production_date & 0x1f);
 
-  // 12    4   0x00 0x00 0x00 0x00    Balancer Status
-  uint32_t balance_status_bitmask = jbd_get_32bit(12);
+  // 12    4   0x00 0x00 0x00 0x00    Balancer Status (bytes 12-13: cells 1-16, bytes 14-15: cells 17-32)
+  uint32_t balance_status_bitmask = (uint32_t(jbd_get_16bit(14)) << 16) | (uint32_t(jbd_get_16bit(12)) << 0);
   this->publish_state_(this->balancer_status_bitmask_sensor_, (float) balance_status_bitmask);
   this->publish_state_(this->balancing_binary_sensor_, balance_status_bitmask > 0);
   uint8_t cells = data[21];
+  if (cells > 32) {
+    ESP_LOGW(TAG, "Cell count %u exceeds balancer bitmask width, clamping to 32", cells);
+    cells = 32;
+  }
   std::string balancing_cells;
   for (uint8_t i = 0; i < cells; i++) {
-    if (balance_status_bitmask & (1u << (cells - 1 - i))) {
+    if (balance_status_bitmask & (1u << i)) {
       if (!balancing_cells.empty())
         balancing_cells += ", ";
       char buf[4];
@@ -606,7 +639,8 @@ void JbdBmsBle::on_basic_info_data_(const std::vector<uint8_t> &data) {
   // 23    2   0x0B 0x8D              Temperature 1
   // 25    2   0x0B 0x8C              Temperature 2
   // 27    2   0x0B 0x88              Temperature 3
-  uint8_t temperature_sensors = std::min(data[22], (uint8_t) 6);
+  uint8_t available_temp_sensors = (data.size() - 23) / 2;
+  uint8_t temperature_sensors = std::min({data[22], (uint8_t) 6, available_temp_sensors});
   this->publish_state_(this->temperature_sensors_sensor_, temperature_sensors);
   for (uint8_t i = 0; i < temperature_sensors; i++) {
     this->publish_state_(this->temperatures_[i].temperature_sensor_,
@@ -620,10 +654,10 @@ void JbdBmsBle::on_error_counts_data_(const std::vector<uint8_t> &data) {
   };
 
   ESP_LOGI(TAG, "Error counts frame (%zu bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), data.size()).c_str());  // NOLINT
+  log_hex_chunked(TAG, data.data(), data.size());
 
   uint8_t data_len = data.size();
-  if (data_len != 24) {
+  if (data_len < 22) {
     ESP_LOGW(TAG, "Skipping error counts frame because of invalid length: %d", data_len);
     return;
   }
@@ -643,7 +677,7 @@ void JbdBmsBle::on_error_counts_data_(const std::vector<uint8_t> &data) {
 
 void JbdBmsBle::on_hardware_version_data_(const std::vector<uint8_t> &data) {
   ESP_LOGI(TAG, "Hardware version frame (%zu bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), data.size()).c_str());  // NOLINT
+  log_hex_chunked(TAG, data.data(), data.size());
 
   // Byte Len  Payload                                              Content
   // 0    25   0x4A 0x42 0x44 0x2D 0x53 0x50 0x30 0x34 0x53 0x30
@@ -710,6 +744,7 @@ void JbdBmsBle::dump_config() {  // NOLINT(google-readability-function-size,read
   ESP_LOGCONFIG(TAG, "  Service UUID: 0x%04X", this->service_uuid_);
   ESP_LOGCONFIG(TAG, "  Notify Characteristic UUID: 0x%04X", this->notify_char_uuid_);
   ESP_LOGCONFIG(TAG, "  Control Characteristic UUID: 0x%04X", this->control_char_uuid_);
+  ESP_LOGCONFIG(TAG, "  Auto-retrieve Hardware Version: %s", YESNO(this->auto_retrieve_hardware_version_));
 
   LOG_BINARY_SENSOR("", "Balancing", this->balancing_binary_sensor_);
   LOG_BINARY_SENSOR("", "Charging", this->charging_binary_sensor_);
@@ -862,6 +897,8 @@ bool JbdBmsBle::change_mosfet_status(uint8_t address, uint8_t bitmask, bool stat
 
   this->mosfet_status_ = value;
 
+  // Bits 0 (charge) and 1 (discharge): 1 = close/off, 0 = open/on
+  value &= 0x03;
   value ^= (1 << 0);
   value ^= (1 << 1);
 
@@ -871,14 +908,15 @@ bool JbdBmsBle::change_mosfet_status(uint8_t address, uint8_t bitmask, bool stat
 #ifdef USE_ESP32
 bool JbdBmsBle::send_command(uint8_t command, uint8_t address, const uint8_t *data, uint8_t data_len) {
   auto frame = build_frame_(command, address, data, data_len);
+  char hex_buf[format_hex_pretty_size(MAX_HEX_DUMP_BYTES)];
   ESP_LOGV(TAG, "Send command (handle 0x%02X): %s", this->char_command_handle_,
-           format_hex_pretty(frame.data(), frame.size()).c_str());  // NOLINT
+           format_hex_pretty_to(hex_buf, frame, '.'));
   auto status =
       esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->char_command_handle_,
                                frame.size(), frame.data(), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
 
   if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", ADDR_STR(this->parent_->address_str()), status);
+    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
   }
 
   return (status == 0);

@@ -15,6 +15,7 @@ AUTO_LOAD = [
     "text_sensor",
 ]
 CODEOWNERS = ["@syssi"]
+DOMAIN = "jbd_bms_up_pack"
 MULTI_CONF = True
 
 
@@ -48,7 +49,7 @@ JBD_BMS_UP_PACK_COMPONENT_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = cv.All(
-    cv.require_esphome_version(2025, 11, 0),
+    cv.require_esphome_version(2026, 1, 0),
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(JbdBmsUpPack),

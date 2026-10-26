@@ -46,6 +46,19 @@ static const std::vector<uint8_t> ERRCOUNT_FRAME = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
 };
 
+// SYNTHETIC FRAME - NOT A REAL HARDWARE CAPTURE.
+// Hand-crafted 22-byte error counts response modelled after JBD firmware versions
+// that omit the two trailing reserved registers (see PR #259). Each counter holds a
+// distinct value to verify the register offsets. Decoded values:
+//   short_circuit: 1           charge_overcurrent: 2      discharge_overcurrent: 3
+//   cell_overvoltage: 4        cell_undervoltage: 5       charge_overtemperature: 6
+//   charge_undertemperature: 7 discharge_overtemperature: 8  discharge_undertemperature: 9
+//   battery_overvoltage: 10    battery_undervoltage: 11
+static const std::vector<uint8_t> ERRCOUNT_FRAME_22_BYTES_SYNTHETIC = {
+    0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00,
+    0x06, 0x00, 0x07, 0x00, 0x08, 0x00, 0x09, 0x00, 0x0A, 0x00, 0x0B,
+};
+
 // Source: real hardware capture (BLE log, jbd_bms_ble component).
 // 4S, 280 Ah, cell overvoltage protection active. Decoded key values:
 //   total_voltage: 14.28 V         current: 0.00 A
@@ -81,13 +94,44 @@ static const std::vector<uint8_t> BASICINFO_FRAME_MOSFET_SOFTWARE_LOCK = {
     0x00, 0x10, 0x00, 0x80, 0x63, 0x02, 0x04, 0x03, 0x0B, 0xA0, 0x0B, 0x9D, 0x0B, 0x98,
 };
 
+// SYNTHETIC FRAME - NOT A REAL HARDWARE CAPTURE.
+// No real capture with the capacity/current unit flag (bit 7 of byte 20) set is available
+// (see PR #262). Derived from BASICINFO_FRAME with current, capacities, SoC and byte 20
+// modified to model a high-current BMS reporting in 100 mA / 100 mAh units.
+// Decoded key values:
+//   total_voltage: 15.60 V         current: -123.4 A (raw -1234 × 0.1)   power: -1925.04 W
+//   capacity_remaining: 300.0 Ah (raw 3000 × 0.1)
+//   nominal_capacity: 400.0 Ah (raw 4000 × 0.1)
+//   soc: 75 %                      operation_status: 0x83 → bit7 = 100 mA / 100 mAh unit flag,
+//                                                    "Charging, Discharging"
+//   cell_count: 4                  temperature_sensors: 3
+static const std::vector<uint8_t> BASICINFO_FRAME_CAPACITY_UNIT_FLAG_SYNTHETIC = {
+    0x06, 0x18, 0xFB, 0x2E, 0x0B, 0xB8, 0x0F, 0xA0, 0x00, 0x00, 0x2C, 0x7C, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x80, 0x4B, 0x83, 0x04, 0x03, 0x0B, 0x8B, 0x0B, 0x8A, 0x0B, 0x84,
+};
+
 // Synthetic frame: cells 1 and 3 balancing (4S pack). Decoded key values:
 //   cell_count: 4
-//   balancer_status_bitmask: 0x0000000A → bit3=cell1, bit1=cell3
+//   balancer_status_bitmask: 0x00000005 → bit0=cell1, bit2=cell3
 //   errors_bitmask: 0
 static const std::vector<uint8_t> BASICINFO_FRAME_BALANCING_CELLS_1_3 = {
-    0x06, 0x18, 0x00, 0x00, 0x01, 0xF2, 0x01, 0xF4, 0x00, 0x00, 0x2C, 0x7C, 0x00, 0x00, 0x00,
-    0x0A, 0x00, 0x00, 0x80, 0x64, 0x03, 0x04, 0x03, 0x0B, 0x8B, 0x0B, 0x8A, 0x0B, 0x84,
+    0x06, 0x18, 0x00, 0x00, 0x01, 0xF2, 0x01, 0xF4, 0x00, 0x00, 0x2C, 0x7C, 0x00, 0x05, 0x00,
+    0x00, 0x00, 0x00, 0x80, 0x64, 0x03, 0x04, 0x03, 0x0B, 0x8B, 0x0B, 0x8A, 0x0B, 0x84,
+};
+
+// Source: docs/pdus/JBD-SP04S034-L4S-200A-B-U.txt
+// Raw response to command 0x03 including header, checksum and end byte (36 bytes).
+// Payload is identical to BASICINFO_FRAME.
+static const std::vector<uint8_t> BASICINFO_RAW_FRAME = {
+    0xDD, 0x03, 0x00, 0x1D, 0x06, 0x18, 0x00, 0x00, 0x01, 0xF2, 0x01, 0xF4, 0x00, 0x00, 0x2C, 0x7C, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x80, 0x64, 0x03, 0x04, 0x03, 0x0B, 0x8B, 0x0B, 0x8A, 0x0B, 0x84, 0xFA, 0x8D, 0x77,
+};
+
+// Source: docs/pdus/JBD-SP04S034-L4S-200A-B-U.txt
+// Raw response to command 0x04 including header, checksum and end byte (15 bytes).
+// Payload is identical to CELLINFO_FRAME.
+static const std::vector<uint8_t> CELLINFO_RAW_FRAME = {
+    0xDD, 0x04, 0x00, 0x08, 0x0F, 0x45, 0x0F, 0x3D, 0x0F, 0x37, 0x0F, 0x3D, 0xFE, 0xC6, 0x77,
 };
 
 }  // namespace esphome::jbd_bms_ble::testing
