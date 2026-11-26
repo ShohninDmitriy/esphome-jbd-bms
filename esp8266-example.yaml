@@ -12,7 +12,7 @@ esphome:
   comment: ${device_description}
   project:
     name: "syssi.esphome-jbd-bms"
-    version: 2.5.0
+    version: 2.6.0
 
 esp8266:
   board: d1_mini
@@ -100,6 +100,8 @@ binary_sensor:
       name: "charging"
     discharging:
       name: "discharging"
+    heating:
+      name: "heating"
     online_status:
       name: "online status"
     cell_overvoltage_protection:

@@ -40,6 +40,9 @@ class JbdBmsBle :
   void set_discharging_binary_sensor(binary_sensor::BinarySensor *discharging_binary_sensor) {
     discharging_binary_sensor_ = discharging_binary_sensor;
   }
+  void set_heating_binary_sensor(binary_sensor::BinarySensor *heating_binary_sensor) {
+    heating_binary_sensor_ = heating_binary_sensor;
+  }
   void set_online_status_binary_sensor(binary_sensor::BinarySensor *online_status_binary_sensor) {
     online_status_binary_sensor_ = online_status_binary_sensor;
   }
@@ -233,6 +236,7 @@ class JbdBmsBle :
   binary_sensor::BinarySensor *balancing_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *charging_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *discharging_binary_sensor_{nullptr};
+  binary_sensor::BinarySensor *heating_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *online_status_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *cell_overvoltage_protection_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *cell_undervoltage_protection_binary_sensor_{nullptr};
@@ -328,6 +332,7 @@ class JbdBmsBle :
   void publish_state_(sensor::Sensor *sensor, float value);
   void publish_state_(switch_::Switch *obj, const bool &state);
   void publish_state_(text_sensor::TextSensor *text_sensor, const std::string &state);
+  void invalidate_binary_sensor_(binary_sensor::BinarySensor *binary_sensor);
   void publish_device_unavailable_();
   void reset_online_status_tracker_();
   void track_online_status_();
@@ -367,6 +372,8 @@ class JbdBmsBle :
   std::string password_{};
   uint32_t auth_timeout_start_{0};
   uint32_t auth_timeout_ms_{10000};
+  uint8_t unanswered_requests_{0};
+  bool password_probe_sent_{false};
 
   void start_authentication_();
   void send_app_key_();

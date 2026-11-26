@@ -7,19 +7,16 @@ from .. import (
     JBD_BMS_UP_PACK_COMPONENT_SCHEMA,
     jbd_bms_up_pack_ns,
 )
+from ..const import CONF_CHARGING, CONF_DISCHARGING
 
 DEPENDENCIES = ["jbd_bms_up_pack"]
 CODEOWNERS = ["@syssi"]
 
-CONF_CHARGING = "charging"
-CONF_DISCHARGING = "discharging"
 
 ICON_CHARGING = "mdi:battery-charging-50"
 ICON_DISCHARGING = "mdi:battery-charging-50"
 
-JbdBmsUpSwitch = jbd_bms_up_pack_ns.class_(
-    "JbdBmsUpSwitch", switch.Switch, cg.Component
-)
+JbdBmsUpSwitch = jbd_bms_up_pack_ns.class_("JbdBmsUpSwitch", switch.Switch)
 
 # bit position in the MOSFET status word (byte offset 32-33 in pack status frame)
 SWITCHES = {
@@ -44,7 +41,6 @@ async def to_code(config):
     for key, bit in SWITCHES.items():
         if key in config:
             var = await switch.new_switch(config[key])
-            await cg.register_component(var, config[key])
             cg.add(getattr(hub, f"set_{key}_switch")(var))
             cg.add(var.set_parent(hub))
             cg.add(var.set_bit(bit))

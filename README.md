@@ -43,7 +43,7 @@ ESPHome component to monitor and control a JBD-BMS via UART-TTL or BLE
 * LIONTRON LiFePO4 LX 12.8V 55Ah (LISMART1255LX, reported by [@jassi0001](https://github.com/syssi/esphome-jbd-bms/issues/81))
 * LIONTRON LiFePO4 LX 12.8V 150Ah (reported by [@takbo3000](https://github.com/syssi/esphome-jbd-bms/discussions/17#discussioncomment-13575553))
 * Vatrer Power 51.2V 100Ah LiFePo4 battery bank (SP16S020L16S100A, reported by [@ThomasCr](https://github.com/syssi/esphome-jbd-bms/issues/101))
-* ECO-WORTHY 100Ah 48v rack batteries (JDB-UP16S020, JBD48100000 using `jk_bms_up`, reported by [@deltamelter](https://github.com/syssi/esphome-jbd-bms/discussions/222))
+* ECO-WORTHY 100Ah 48v rack batteries (JDB-UP16S020, JBD48100000 using `jbd_bms_up`, reported by [@deltamelter](https://github.com/syssi/esphome-jbd-bms/discussions/222))
 
 ## Untested devices
 
@@ -56,7 +56,7 @@ Untested but probably supported devices:
 
 ## Requirements
 
-* [ESPHome 2026.1.0 or higher](https://github.com/esphome/esphome/releases).
+* [ESPHome 2026.6.0 or higher](https://github.com/esphome/esphome/releases).
 * Generic ESP32 or ESP8266 board
 
 ## Schematics
@@ -184,7 +184,14 @@ See [Jiabaida.communication.protocol.pdf](docs/Jiabaida.communication.protocol.p
 
 ## Known issues
 
-None.
+* A password protected BMS ignores all BLE requests until the password was sent. In this case `jbd_bms_ble` logs `The BMS requires a password. Please configure the 'password' option`. Add the password configured in the JBD app (often `123456`) to your config:
+
+  ```yaml
+  jbd_bms_ble:
+    - id: bms0
+      ble_client_id: client0
+      password: "123456"
+  ```
 
 ## Goodies
 
